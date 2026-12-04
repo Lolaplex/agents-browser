@@ -105,10 +105,17 @@ def recordings_dir() -> Path:
 
 def resolve_screenshot_path(path: str = "") -> Path:
     """Resolve output PNG path. Empty → timestamped file in screenshots_dir()."""
+    from .cdp import check_output_path
     if path.strip():
         out = Path(path).expanduser()
         if not out.is_absolute():
             out = screenshots_dir() / out.name
+        udd = None
+        try:
+            udd = get_client().user_data_dir
+        except Exception:
+            pass
+        check_output_path(out, user_data_dir=udd)
         return out
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return screenshots_dir() / f"shot-{stamp}.png"
