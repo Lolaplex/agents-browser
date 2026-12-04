@@ -36,6 +36,12 @@ def _agents_home() -> Path:
         return Workspace.from_env().dir
     except ImportError:
         return _agents_host_dir()
+    except Exception:
+        try:
+            from agents_workspace import Host
+            return Host.from_env().resolve_entry_workspace().dir
+        except Exception:
+            return _agents_host_dir()
 
 
 def mcp_entry() -> Dict[str, Any]:

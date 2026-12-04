@@ -1,3 +1,4 @@
+import os
 import tempfile
 import json
 from pathlib import Path
@@ -426,3 +427,130 @@ def test_in_container_detection(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     assert cdp._in_container() is False
 
+
+
+# --- Wave 20B: browser workspace isolation & multi-workspace resilience ---
+
+
+def _mk_ws(host_dir, ws_id, browser_profile=None):
+    from agents_workspace import Host
+    host = Host.from_env()
+    ws = host.create(ws_id, label=ws_id)
+    if browser_profile:
+        host.update_workspace(ws_id, browser_profile=browser_profile)
+    return ws
+
+
+def test_port_allocation_uses_ws_browser_profile(monkeypatch):
+    """Workspace browser_profile must hash the port even without AGENTS_BROWSER_PROFILE_NAME."""
+    from agents_browser.cdp import CDPClient
+    monkeypatch.delenv("AGENTS_BROWSER_PROFILE_NAME", raising=False)
+    monkeypatch.delenv("AGENTS_BROWSER_PROFILE", raising=False)
+    monkeypatch.delenv("AGENTS_BROWSER_PORT", raising=False)
+    _mk_ws(None, "wsa")
+    _mk_ws(None, "wsb", browser_profile="wsb-profile")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wsb")
+    c = CDPClient()
+    assert c.port != 9222
+    assert c.user_data_dir.name == "wsb-profile"
+    c2 = CDPClient()
+    assert c2.port == c.port
+    monkeypatch.setenv("AGENTS_WORKSPACE", "wsa")
+    c3 = CDPClient()
+    assert c3.port != c.port
+
+
+def test_file_url_blocked_in_turn_context(monkeypatch):
+    import asyncio
+    from agents_browser.cdp import CDPClient
+    monkeypatch.setenv("AGENTS_PERSONA", "some-agent")
+    monkeypatch.delenv("AGENTS_BROWSER_ALLOW_FILE_URL", raising=False)
+    c = CDPClient()
+    out = asyncio.run(c.open("file:///etc/passwd"))
+    assert "refused" in out
+    monkeypatch.setenv("AGENTS_BROWSER_ALLOW_FILE_URL", "1")
+    monkeypatch.delenv("AGENTS_PERSONA", raising=False)
+    monkeypatch.setenv("AGENTS_WORKDIR_LOCK", "1")
+    out2 = asyncio.run(c.open("file:///etc/passwd"))
+    assert "refused" not in out2  # allow override wins; navigation itself fails w/o browser but not refused
+
+
+def test_file_url_allowed_standalone(monkeypatch):
+    from agents_browser.cdp import file_urls_allowed
+    for k in ("AGENTS_PERSONA", "AGENTS_TURN_ID", "AGENTS_SESSION_ID", "AGENTS_WORKDIR_LOCK", "AGENTS_BROWSER_BLOCK_FILE_URL", "AGENTS_BROWSER_ALLOW_FILE_URL"):
+        monkeypatch.delenv(k, raising=False)
+    assert file_urls_allowed() is True
+    monkeypatch.setenv("AGENTS_BROWSER_BLOCK_FILE_URL", "1")
+    assert file_urls_allowed() is False
+
+
+def test_artifacts_dir_multi_workspace_no_default(monkeypatch):
+    """artifacts_dir must not raise ValueError on multi-workspace hosts without 'default'."""
+    from agents_workspace import Host
+    host = Host.from_env()
+    host.create("alpha", label="alpha")
+    host.create("beta", label="beta")
+    monkeypatch.delenv("AGENTS_WORKSPACE", raising=False)
+    monkeypatch.delenv("AGENTS_WORKSPACE_ROOT", raising=False)
+    from agents_browser.cdp import artifacts_dir
+    d = artifacts_dir("screenshots")
+    assert d.is_dir()
+    assert d.name == "screenshots"
+
+
+def test_sync_agents_home_multi_workspace_no_default(monkeypatch):
+    from agents_workspace import Host
+    host = Host.from_env()
+    host.create("alpha", label="alpha")
+    host.create("beta", label="beta")
+    monkeypatch.delenv("AGENTS_WORKSPACE", raising=False)
+    from agents_browser.sync import _agents_home
+    out = _agents_home()
+    assert out.is_dir() or out.name in ("alpha", "beta")
+
+
+def test_denied_output_path_refused_in_turn(monkeypatch, tmp_path):
+    import pytest
+    from agents_workspace import Host
+    host = Host.from_env()
+    ws = host.create("alpha", label="alpha")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "alpha")
+    monkeypatch.setenv("AGENTS_WORKDIR_LOCK", "1")
+    monkeypatch.delenv("AGENTS_PERSONA", raising=False)
+    from agents_browser.cdp import check_output_path
+    with pytest.raises(ValueError):
+        check_output_path(host.secrets / "loot.txt")
+    with pytest.raises(ValueError):
+        check_output_path(host.keys / "id_ed25519")
+    # outside allowed roots also refused under lock
+    with pytest.raises(ValueError):
+        check_output_path(Path("C:/Windows/Temp/evil.png") if os.name == "nt" else Path("/tmp/evil.png"))
+    # inside workspace dir is fine
+    check_output_path(ws.dir / "browser" / "screenshots" / "ok.png")
+
+
+def test_denied_output_path_allowed_standalone(monkeypatch):
+    from agents_workspace import Host
+    host = Host.from_env()
+    host.create("alpha", label="alpha")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "alpha")
+    for k in ("AGENTS_WORKDIR_LOCK", "AGENTS_PERSONA"):
+        monkeypatch.delenv(k, raising=False)
+    from agents_browser.cdp import check_output_path
+    check_output_path(host.secrets / "fine-standalone.txt")  # no raise outside turns
+
+
+def test_record_stop_denied_path(monkeypatch):
+    import asyncio
+    from agents_workspace import Host
+    host = Host.from_env()
+    host.create("alpha", label="alpha")
+    monkeypatch.setenv("AGENTS_WORKSPACE", "alpha")
+    monkeypatch.setenv("AGENTS_PERSONA", "agent-x")
+    from agents_browser.cdp import CDPClient
+    c = CDPClient()
+    c._recording_active = True
+    c._recording_frames = ["/9j/4AAQSkZJRg=="]
+    c._recording_listener = None
+    out = asyncio.run(c.record_stop(path=str(host.secrets / "rec.mp4")))
+    assert "refused" in out

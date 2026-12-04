@@ -65,7 +65,10 @@ def _resolve_ws_profile_name() -> str:
             return "default"
         if not host.list_workspaces(env=env):
             return "default"
-        return host.select_workspace(env=env).browser_profile
+        try:
+            return host.resolve_entry_workspace(env=env).browser_profile
+        except Exception:
+            return "default"
     except Exception:
         return "default"
 
@@ -324,8 +327,8 @@ class CDPClient:
             self.port = int(port)
         elif os.environ.get("AGENTS_BROWSER_PORT"):
             self.port = int(os.environ["AGENTS_BROWSER_PORT"])
-        elif self.session and self.session != "default":
-            h = int(hashlib.sha256(self.session.encode("utf-8")).hexdigest()[:8], 16)
+        elif resolved_profile and resolved_profile != "default":
+            h = int(hashlib.sha256(resolved_profile.encode("utf-8")).hexdigest()[:8], 16)
             self.port = 9223 + (h % 500)
         else:
             self.port = 9222
@@ -730,6 +733,12 @@ class CDPClient:
     async def open(self, url: str, new_tab: bool = False, visible: bool = False) -> str:
         if visible and self.headless:
             await self.set_headless(False)
+
+        if url.startswith("file://") and not file_urls_allowed():
+            return (
+                f"Error: file:// navigation refused in agent turn context ({url}). "
+                "Set AGENTS_BROWSER_ALLOW_FILE_URL=1 to override."
+            )
 
         if not url.startswith(("http://", "https://", "file://", "about:", "chrome://")):
             url = "https://" + url
@@ -1747,6 +1756,10 @@ class CDPClient:
             target_p = Path(dest_path).expanduser()
             if not target_p.is_absolute():
                 target_p = default_dl_dir / target_p
+            try:
+                check_output_path(target_p, user_data_dir=self.user_data_dir)
+            except ValueError as e:
+                return f"Error: download destination refused: {e}"
             if target_p.is_dir() or dest_path.endswith(("\\", "/")):
                 dest_dir = target_p
                 dest_dir.mkdir(parents=True, exist_ok=True)
@@ -2131,6 +2144,10 @@ class CDPClient:
             out_file = Path(save_path).expanduser()
             if not out_file.is_absolute():
                 out_file = default_dl_dir / out_file
+            try:
+                check_output_path(out_file, user_data_dir=self.user_data_dir)
+            except ValueError as e:
+                return f"Error: PDF output path refused: {e}"
             out_file.parent.mkdir(parents=True, exist_ok=True)
         else:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -2648,6 +2665,10 @@ class CDPClient:
             out_path = Path(path).expanduser()
             if not out_path.is_absolute():
                 out_path = self.recordings_dir / out_path.name
+            try:
+                check_output_path(out_path, user_data_dir=self.user_data_dir)
+            except ValueError as e:
+                return f"Error: recording output path refused: {e}"
         else:
             out_path = self.recordings_dir / f"rec-{stamp}.mp4"
 
@@ -2733,6 +2754,102 @@ class CDPClient:
             self.proc = None
 
 
+def _truthy(raw: str) -> bool:
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def turn_context_active() -> bool:
+    """True when running inside a restricted agent turn context."""
+    env = os.environ
+    if _truthy(env.get("AGENTS_BROWSER_BLOCK_FILE_URL", "")):
+        return True
+    if _truthy(env.get("AGENTS_WORKDIR_LOCK", "")):
+        return True
+    if env.get("AGENTS_PERSONA", "").strip():
+        return True
+    if env.get("AGENTS_TURN_ID", "").strip() or env.get("AGENTS_SESSION_ID", "").strip():
+        return True
+    return False
+
+
+def file_urls_allowed() -> bool:
+    """file:// navigations are allowed standalone but blocked inside turn contexts."""
+    if os.environ.get("AGENTS_BROWSER_ALLOW_FILE_URL", "").strip() == "1":
+        return True
+    return not turn_context_active()
+
+
+def _resolve_turn_workspace():
+    """Best-effort workspace resolution that never raises."""
+    try:
+        from agents_workspace import Workspace
+        return Workspace.from_env()
+    except ImportError:
+        return None
+    except Exception:
+        try:
+            from agents_workspace import Host
+            return Host.from_env().resolve_entry_workspace()
+        except Exception:
+            return None
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.expanduser().resolve()
+    except OSError:
+        return path.expanduser().absolute()
+
+
+def check_output_path(path: Path, user_data_dir: Optional[Path] = None) -> None:
+    """Refuse output paths that escape workspace confinement during agent turns.
+
+    Raises ValueError when the target is inside ``agents_workspace.denied_paths(ws)``
+    (host secrets, keys, control-plane files, sibling workspaces) while a turn
+    context is active (``AGENTS_WORKDIR_LOCK=1`` or ``AGENTS_PERSONA`` set), or when
+    it leaves ``allowed_roots(ws)`` + ``ws.workdir`` + the browser profile dir while
+    ``AGENTS_WORKDIR_LOCK=1``.
+    """
+    env = os.environ
+    lock = _truthy(env.get("AGENTS_WORKDIR_LOCK", ""))
+    turn = lock or bool(env.get("AGENTS_PERSONA", "").strip())
+    if not turn:
+        return
+    ws = _resolve_turn_workspace()
+    if ws is None:
+        return
+    try:
+        from agents_workspace import allowed_roots, denied_paths
+    except ImportError:
+        return
+    p = _resolved(Path(path))
+    denied = [_resolved(Path(d)) for d in denied_paths(ws)]
+    try:
+        ws_dir = _resolved(ws.dir)
+        for other in ws.host.list_workspaces():
+            other_dir = _resolved(other.dir)
+            if other_dir != ws_dir:
+                denied.append(other_dir)
+    except Exception:
+        pass
+    for d in denied:
+        if p == d or d in p.parents:
+            raise ValueError(f"output path {p} is inside denied path {d}")
+    if not lock:
+        return
+    roots = [_resolved(Path(r)) for r in allowed_roots(ws)]
+    try:
+        roots.append(_resolved(ws.workdir))
+    except Exception:
+        pass
+    if user_data_dir is not None:
+        roots.append(_resolved(Path(user_data_dir)))
+    if not any(p == r or r in p.parents for r in roots):
+        raise ValueError(
+            f"output path {p} is outside allowed workspace roots while AGENTS_WORKDIR_LOCK=1"
+        )
+
+
 def artifacts_dir(kind: str) -> Path:
     """Workspace-scoped browser artifact dir: <ws>/browser/<kind>."""
     try:
@@ -2740,6 +2857,12 @@ def artifacts_dir(kind: str) -> Path:
         base = Workspace.from_env().dir
     except ImportError:
         base = _fallback_host_dir()
+    except Exception:
+        try:
+            from agents_workspace import Host
+            base = Host.from_env().resolve_entry_workspace().dir
+        except Exception:
+            base = _fallback_host_dir()
     d = base / "browser" / kind
     d.mkdir(parents=True, exist_ok=True)
     return d
