@@ -8,7 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
-from mcp.server.fastmcp import FastMCP, Image
+try:
+    # Zero-dep stdlib shim (wave-24): preferred when agents-workspace>=0.3 is present.
+    from agents_workspace.mcpserve import MCPServer as FastMCP, Image
+except ImportError:  # pragma: no cover - legacy fallback
+    from mcp.server.fastmcp import FastMCP, Image
 
 from . import __version__
 from .cdp import CDPClient

@@ -554,3 +554,27 @@ def test_record_stop_denied_path(monkeypatch):
     c._recording_listener = None
     out = asyncio.run(c.record_stop(path=str(host.secrets / "rec.mp4")))
     assert "refused" in out
+
+
+def test_image_block_wire_contract():
+    """Wave-24 (agents-browser#14): Image returns must serialize into base64
+    MCP image blocks through whatever server backend is active — the contract
+    screenshot-image returns rely on."""
+    import base64
+    from agents_browser.mcp_server import mcp, Image
+
+    def fake_shot() -> "Image":
+        return Image(data=b"\x89PNG-wave24", format="png")
+
+    mcp.add_tool(fake_shot, name="wave24_fake_shot")
+    if hasattr(mcp, "handle"):
+        res = mcp.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "wave24_fake_shot", "arguments": {}},
+        })
+        block = res["result"]["content"][0]
+        assert block["type"] == "image"
+        assert block["mimeType"] == "image/png"
+        assert base64.b64decode(block["data"]) == b"\x89PNG-wave24"
+    else:
+        pytest.skip("SDK path serializes Image internally — shim contract test only")
