@@ -20,7 +20,9 @@ def test_help_json_shape():
     data = mod.help_json()
     assert data["name"] == "agents-browser"
     from agents_browser import __version__
+    from agents_browser.instructions import BROWSER_INSTRUCTIONS
     assert data["version"] == __version__
+    assert data["agent_instructions"] == BROWSER_INSTRUCTIONS
     assert "open" in data["commands"]
     assert "snapshot" in data["commands"]
     assert "download" in data["commands"]
@@ -85,3 +87,5 @@ def test_help_json_subprocess():
     assert proc.returncode == 0, proc.stderr
     parsed = json.loads(proc.stdout)
     assert isinstance(parsed["commands"], dict)
+    from agents_browser.instructions import BROWSER_INSTRUCTIONS
+    assert parsed["agent_instructions"] == BROWSER_INSTRUCTIONS
