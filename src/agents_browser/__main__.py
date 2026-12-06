@@ -20,6 +20,15 @@ if hasattr(sys.stdout, "reconfigure"):
         pass
 
 from . import __version__
+from .artifacts import artifact_path_from_text, format_artifact_envelope
+
+
+def _print_file_artifact_result(text: str, mime: str | None = None) -> None:
+    """Print human output plus a trailing W25 artifact envelope when a file was saved."""
+    print(text)
+    artifact_path = artifact_path_from_text(text)
+    if artifact_path is not None and artifact_path.is_file():
+        print(format_artifact_envelope(artifact_path, mime=mime))
 
 
 def _resolve_screenshot_path(path: str = "") -> Path:
@@ -390,16 +399,24 @@ def main(argv: list[str] | None = None) -> None:
             elif cmd == "screenshot":
                 out_arg = args.out or args.path
                 b64 = await c.screenshot(full_page=args.full_page)
-                p = _resolve_screenshot_path(out_arg) if not out_arg else Path(out_arg)
+                p = _resolve_screenshot_path(out_arg)
+                try:
+                    from .cdp import check_output_path
+                    check_output_path(p, user_data_dir=getattr(c, "user_data_dir", None))
+                except ValueError as exc:
+                    print(f"Error: screenshot output path refused: {exc}")
+                    return
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(base64.b64decode(b64))
-                print(f"Screenshot saved to {p.resolve()}")
+                saved = p.resolve()
+                print(f"Screenshot saved: {saved}")
+                print(format_artifact_envelope(saved, mime="image/png"))
             elif cmd == "download":
-                print(await c.download(ref_or_url=args.target, dest_path=args.dest))
+                _print_file_artifact_result(await c.download(ref_or_url=args.target, dest_path=args.dest))
             elif cmd == "fetch":
                 print(await c.fetch(url=args.url, method=args.method, headers=args.headers or None, json_data=args.data))
             elif cmd == "extract-pdf":
-                print(await c.extract_pdf(url_or_ref=args.target, save_path=args.out, max_pages=args.max_pages))
+                _print_file_artifact_result(await c.extract_pdf(url_or_ref=args.target, save_path=args.out, max_pages=args.max_pages), mime="application/pdf")
             elif cmd == "audit":
                 print(await c.audit())
             elif cmd == "inspect":
@@ -424,7 +441,7 @@ def main(argv: list[str] | None = None) -> None:
                 else:
                     print(res)
             elif cmd == "record":
-                print(await c.record(duration_sec=args.duration, fps=args.fps, path=args.out))
+                _print_file_artifact_result(await c.record(duration_sec=args.duration, fps=args.fps, path=args.out))
         finally:
             await c.close_ws()
 

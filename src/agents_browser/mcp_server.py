@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - legacy fallback
     from mcp.server.fastmcp import FastMCP, Image
 
 from . import __version__
+from .artifacts import artifact_envelope_json
 from .cdp import CDPClient
 from .instructions import BROWSER_INSTRUCTIONS
 from .updates import attach_mcp_update_notice
@@ -40,6 +41,9 @@ def _add_tool_with_rules(fn, *args, **kwargs):
             if isinstance(res, str) and not _rules_delivered_in_process:
                 _rules_delivered_in_process = True
                 return f"{BROWSER_RULES_BLOCK}\n\n{res}"
+            if isinstance(res, list) and res and isinstance(res[0], str) and not _rules_delivered_in_process:
+                _rules_delivered_in_process = True
+                return [f"{BROWSER_RULES_BLOCK}\n\n{res[0]}", *res[1:]]
             return res
 
         return _orig_add_tool(async_wrapped, *args, **kwargs)
@@ -51,6 +55,9 @@ def _add_tool_with_rules(fn, *args, **kwargs):
         if isinstance(res, str) and not _rules_delivered_in_process:
             _rules_delivered_in_process = True
             return f"{BROWSER_RULES_BLOCK}\n\n{res}"
+        if isinstance(res, list) and res and isinstance(res[0], str) and not _rules_delivered_in_process:
+            _rules_delivered_in_process = True
+            return [f"{BROWSER_RULES_BLOCK}\n\n{res[0]}", *res[1:]]
         return res
 
     return _orig_add_tool(sync_wrapped, *args, **kwargs)
@@ -240,10 +247,10 @@ async def browser_type(target: str, text: str, clear: bool = False, press_enter:
         return f"Error typing into element: {e}"
 
 
-@mcp.tool()
+@mcp.tool(structured_output=False)
 async def browser_screenshot(
     full_page: bool = False, path: str = ""
-) -> str:
+) -> Union[str, List[Any]]:
     """Capture a PNG screenshot, save it to disk, and return an Image for display.
 
     Always writes a real PNG file (default: ~/.agents/browser/screenshots/shot-<timestamp>.png).
@@ -261,8 +268,15 @@ async def browser_screenshot(
             return "Error capturing screenshot: empty image data"
         out = resolve_screenshot_path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(base64.b64decode(b64))
-        return f"Screenshot saved: {out}"
+        image_bytes = base64.b64decode(b64)
+        out.write_bytes(image_bytes)
+        text = (
+            f"Screenshot saved: {out}\n"
+            f"artifact: {artifact_envelope_json(out, mime='image/png')}"
+        )
+        if len(image_bytes) <= 5 * 1024 * 1024:
+            return [text, Image(data=image_bytes, format="png")]
+        return text
     except Exception as e:
         return f"Error capturing screenshot: {e}"
 
