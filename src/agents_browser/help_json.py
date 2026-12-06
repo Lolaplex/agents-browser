@@ -3,6 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
+try:
+    from .instructions import BROWSER_INSTRUCTIONS
+except ImportError:  # pragma: no cover - direct/isolated module loading in tests
+    from agents_browser.instructions import BROWSER_INSTRUCTIONS
+
 
 def _version() -> str:
     try:
@@ -42,6 +47,7 @@ def help_json() -> dict[str, Any]:
         "version": _version(),
         "cordis_expose": True,
         "description": "Minimal CDP Browser MCP & CLI for AI coding agents",
+        "agent_instructions": BROWSER_INSTRUCTIONS,
         "commands": {
             "serve": {
                 "usage": "agents-browser serve",
