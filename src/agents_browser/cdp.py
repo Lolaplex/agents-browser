@@ -350,8 +350,8 @@ class CDPClient:
         self._event_listeners: Dict[str, List[Callable[[Dict[str, Any]], None]]] = {}
         if not self._state_file.parent.exists():
             self._state_file.parent.mkdir(parents=True, exist_ok=True)
-        self.downloads_dir = self.user_data_dir / "downloads"
-        self.recordings_dir = self.user_data_dir / "recordings"
+        self.downloads_dir = artifacts_dir("downloads")
+        self.recordings_dir = artifacts_dir("recordings")
         self.console_logs: List[Dict[str, Any]] = []
         self.network_logs: List[Dict[str, Any]] = []
         self._last_download_info: Optional[Dict[str, Any]] = None
@@ -362,6 +362,8 @@ class CDPClient:
         self._last_snapshot_items: List[str] = []
         self._light_mode: bool = False
         self._lite: bool = os.environ.get("AGENTS_BROWSER_LITE", "1").strip().lower() not in ("0", "false", "no")
+        self._lite_fetch_active: bool = False
+        self._fetch_pause_listener_registered: bool = False
 
     def _load_session_state(self) -> Dict[str, Any]:
         try:
@@ -639,12 +641,67 @@ class CDPClient:
         self.add_event_listener("Network.responseReceived", _on_response)
         self.add_event_listener("Page.downloadWillBegin", _on_download)
 
+    def _register_fetch_pause_listener(self) -> None:
+        """Fail resource-type-intercepted media requests while lite mode is active."""
+        if self._fetch_pause_listener_registered:
+            return
+
+        def _on_request_paused(params: Dict[str, Any]) -> None:
+            request_id = params.get("requestId")
+            if not request_id:
+                return
+
+            async def _settle_request() -> None:
+                try:
+                    if self._lite:
+                        await self.call("Fetch.failRequest", {
+                            "requestId": request_id,
+                            "errorReason": "BlockedByClient",
+                        })
+                    else:
+                        await self.call("Fetch.continueRequest", {"requestId": request_id})
+                except Exception:
+                    pass
+
+            try:
+                asyncio.get_running_loop().create_task(_settle_request())
+            except RuntimeError:
+                pass
+
+        self.add_event_listener("Fetch.requestPaused", _on_request_paused)
+        self._fetch_pause_listener_registered = True
+
+    async def _set_lite_fetch_interception(self, enable: bool) -> None:
+        """Intercept extensionless Image/Font/Media requests by CDP resource type."""
+        if enable:
+            self._register_fetch_pause_listener()
+            try:
+                await self.call("Fetch.enable", {
+                    "patterns": [
+                        {"urlPattern": "*", "resourceType": "Image"},
+                        {"urlPattern": "*", "resourceType": "Font"},
+                        {"urlPattern": "*", "resourceType": "Media"},
+                    ]
+                })
+                self._lite_fetch_active = True
+            except Exception:
+                self._lite_fetch_active = False
+            return
+
+        if self._lite_fetch_active:
+            try:
+                await self.call("Fetch.disable")
+            except Exception:
+                pass
+            self._lite_fetch_active = False
+
     async def _apply_blocked_urls(self) -> None:
-        """Push the blocklist via CDP; lite mode adds image/font/media patterns."""
+        """Push blockers via CDP; lite mode blocks media by extension and resource type."""
         urls = list(_AD_BLOCK_URLS)
         if self._lite:
             urls += _LITE_BLOCK_URLS
         await self.call("Network.setBlockedURLs", {"urls": urls})
+        await self._set_lite_fetch_interception(self._lite)
 
     async def _disable_lite(self) -> None:
         """Turn lite media-blocking off and reload so images/fonts arrive.
@@ -869,6 +926,38 @@ class CDPClient:
             return None
         return val.get("description", str(val))
 
+    async def _retry_snapshot_unblocked(self, js_code: str) -> Optional[Dict[str, Any]]:
+        """One-shot lite-mode rescue reload for pages whose snapshot stayed empty.
+
+        Elements appearing after the unblocked reload mean visual resources were
+        required for hydration; keep lite unblocked in that case. If the retry is
+        empty too, restore lite blocking and return the empty result. Never recurse.
+        """
+        if not self._lite:
+            return None
+
+        data: Optional[Dict[str, Any]] = None
+        has_elements = False
+        self._lite = False
+        try:
+            await self._apply_blocked_urls()
+            await self.call("Page.reload", {"ignoreCache": False})
+            await asyncio.sleep(0.7)
+            retry_data = await self.evaluate(js_code)
+            if isinstance(retry_data, dict):
+                data = retry_data
+                has_elements = bool(retry_data.get("interactive"))
+        except Exception:
+            pass
+
+        if not has_elements:
+            self._lite = True
+            try:
+                await self._apply_blocked_urls()
+            except Exception:
+                pass
+        return data
+
     async def snapshot(self, interactive_only: bool = False, diff: bool = False) -> str:
         """Extract a structured text view of page, headings, and interactive elements with index refs (@1, @2).
 
@@ -985,6 +1074,12 @@ class CDPClient:
             return f"Failed to capture snapshot: {data}"
 
         current_interactive: List[str] = list(data.get("interactive") or [])
+        page_url = str(data.get("url") or "")
+        if self._lite and not current_interactive and page_url.startswith(("http://", "https://")):
+            retry_data = await self._retry_snapshot_unblocked(js_code)
+            if isinstance(retry_data, dict):
+                data = retry_data
+                current_interactive = list(data.get("interactive") or [])
 
         # Strip [@N] prefix when comparing semantic element changes across snapshots
         def _strip_ref(s: str) -> str:
@@ -1748,7 +1843,7 @@ class CDPClient:
         if not self._is_ws_open():
             await self.connect()
 
-        default_dl_dir = self.user_data_dir / "downloads"
+        default_dl_dir = self.downloads_dir
         default_dl_dir.mkdir(parents=True, exist_ok=True)
 
         dest_file: Optional[Path] = None
@@ -2031,7 +2126,7 @@ class CDPClient:
         if not self._is_ws_open():
             await self.connect()
 
-        default_dl_dir = self.user_data_dir / "downloads"
+        default_dl_dir = self.downloads_dir
         default_dl_dir.mkdir(parents=True, exist_ok=True)
 
         target = url_or_ref.strip()

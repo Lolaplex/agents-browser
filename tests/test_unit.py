@@ -273,6 +273,8 @@ def test_workspace_scoped_artifacts(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENTS_BROWSER_PROFILE", "sess one")
     c = CDPClient()
     assert c.user_data_dir == host / "browser" / "sessions" / "sess_one"
+    assert c.downloads_dir == host / "workspaces" / "beta" / "browser" / "downloads"
+    assert c.recordings_dir == host / "workspaces" / "beta" / "browser" / "recordings"
 
 
 def test_default_session_dir_ws_profile_legacy_and_outside_warning(monkeypatch, tmp_path):
@@ -578,3 +580,300 @@ def test_image_block_wire_contract():
         assert base64.b64decode(block["data"]) == b"\x89PNG-wave24"
     else:
         pytest.skip("SDK path serializes Image internally — shim contract test only")
+
+
+def test_artifact_envelope_metadata(tmp_path):
+    import hashlib
+    from agents_browser.artifacts import ARTIFACT_MARKER, artifact_kind, format_artifact_envelope
+
+    payload_bytes = b"artifact-test"
+    path = tmp_path / "shot.png"
+    path.write_bytes(payload_bytes)
+
+    line = format_artifact_envelope(path)
+    assert line.startswith(ARTIFACT_MARKER + " ")
+    payload = json.loads(line[len(ARTIFACT_MARKER) + 1:])
+    assert payload["path"] == str(path.resolve())
+    assert payload["name"] == "shot.png"
+    assert payload["mime"] == "image/png"
+    assert payload["kind"] == "image"
+    assert payload["size"] == len(payload_bytes)
+    assert payload["sha256"] == hashlib.sha256(payload_bytes).hexdigest()
+    assert artifact_kind("video/mp4") == "video"
+    assert artifact_kind("application/pdf") == "pdf"
+    assert artifact_kind("application/octet-stream") == "file"
+
+
+def _cli_payload(capsys):
+    out = capsys.readouterr().out.strip().splitlines()
+    assert out
+    marker = out[-1]
+    assert marker.startswith("__AGENTS_ARTIFACT__ ")
+    assert not any("base64" in line.lower() for line in out)
+    return json.loads(marker[len("__AGENTS_ARTIFACT__ "):]), out
+
+
+def test_cli_screenshot_emits_artifact_envelope(monkeypatch, tmp_path, capsys):
+    import base64
+    import agents_browser.cdp as cdp_mod
+    import agents_browser.updates as updates_mod
+    from agents_browser.__main__ import main
+
+    png_bytes = b"\x89PNG\r\n\x1a\nwave25"
+
+    class FakeCDP:
+        def __init__(self, *args, **kwargs):
+            self._light_mode = False
+
+        async def screenshot(self, full_page=False):
+            return base64.b64encode(png_bytes).decode("ascii")
+
+        async def close_ws(self):
+            return None
+
+    monkeypatch.setattr(cdp_mod, "CDPClient", FakeCDP)
+    monkeypatch.setattr(updates_mod, "check_for_updates", lambda *a, **kw: None)
+    target = tmp_path / "cli-shot.png"
+
+    main(["screenshot", "--out", str(target)])
+    payload, lines = _cli_payload(capsys)
+
+    assert target.read_bytes() == png_bytes
+    assert lines[0] == f"Screenshot saved: {target.resolve()}"
+    assert payload["path"] == str(target.resolve())
+    assert payload["mime"] == "image/png"
+    assert payload["kind"] == "image"
+    assert payload["size"] == len(png_bytes)
+    assert len(payload["sha256"]) == 64
+
+
+def test_cli_download_pdf_record_emit_artifact_envelopes(monkeypatch, tmp_path, capsys):
+    import agents_browser.cdp as cdp_mod
+    import agents_browser.updates as updates_mod
+    from agents_browser.__main__ import main
+
+    download_path = tmp_path / "file.txt"
+    download_path.write_bytes(b"download")
+    pdf_path = tmp_path / "doc.pdf"
+    pdf_path.write_bytes(b"%PDF-wave25")
+    record_path = tmp_path / "rec.mp4"
+    record_path.write_bytes(b"mp4")
+
+    class FakeCDP:
+        def __init__(self, *args, **kwargs):
+            self._light_mode = False
+
+        async def download(self, ref_or_url="", dest_path=""):
+            return (
+                "Download completed successfully.\n"
+                f"- File: {download_path.name}\n"
+                f"- Path: {download_path.resolve()}\n"
+                "- Size: 8 bytes\n"
+                "- Source: https://example.test/file.txt"
+            )
+
+        async def extract_pdf(self, url_or_ref="", save_path="", max_pages=20):
+            return (
+                f"# PDF Extracted: {pdf_path.name}\n"
+                f"- **Path**: {pdf_path.resolve()}\n"
+                "- **Pages**: 1\n"
+                "- **Size**: 11 bytes"
+            )
+
+        async def record(self, duration_sec=5.0, fps=15, path=""):
+            return f"Screen recording saved: {record_path.resolve()} (12 frames, {record_path.stat().st_size} bytes)"
+
+        async def close_ws(self):
+            return None
+
+    monkeypatch.setattr(cdp_mod, "CDPClient", FakeCDP)
+    monkeypatch.setattr(updates_mod, "check_for_updates", lambda *a, **kw: None)
+
+    main(["download", "https://example.test/file.txt"])
+    payload, _lines = _cli_payload(capsys)
+    assert payload["path"] == str(download_path.resolve())
+    assert payload["mime"] == "text/plain"
+    assert payload["kind"] == "file"
+    assert payload["size"] == 8
+
+    main(["extract-pdf"])
+    payload, _lines = _cli_payload(capsys)
+    assert payload["path"] == str(pdf_path.resolve())
+    assert payload["mime"] == "application/pdf"
+    assert payload["kind"] == "pdf"
+
+    main(["record", "--duration", "0.1"])
+    payload, _lines = _cli_payload(capsys)
+    assert payload["path"] == str(record_path.resolve())
+    assert payload["mime"] == "video/mp4"
+    assert payload["kind"] == "video"
+
+
+def test_mcp_browser_screenshot_returns_text_and_native_image(monkeypatch, tmp_path):
+    import asyncio
+    import base64
+    from agents_browser import mcp_server
+
+    png_bytes = b"\x89PNG\r\n\x1a\nnative"
+
+    class FakeClient:
+        async def screenshot(self, full_page=False):
+            return base64.b64encode(png_bytes).decode("ascii")
+
+    monkeypatch.setattr(mcp_server, "_client", FakeClient())
+    target = tmp_path / "native-shot.png"
+    result = asyncio.run(mcp_server.browser_screenshot(path=str(target)))
+
+    assert isinstance(result, list)
+    assert len(result) == 2
+    text, image = result
+    assert isinstance(text, str)
+    assert text.startswith(f"Screenshot saved: {target}")
+    assert "artifact:" in text
+    assert '"kind":"image"' in text
+    assert len(text) < 1500
+    assert base64.b64encode(png_bytes).decode("ascii") not in text
+    assert getattr(image, "data", None) == png_bytes
+    assert target.read_bytes() == png_bytes
+
+
+def test_mcp_browser_screenshot_wire_image_block(monkeypatch, tmp_path):
+    import base64
+    from agents_browser import mcp_server
+
+    if not hasattr(mcp_server.mcp, "handle"):
+        return
+
+    png_bytes = b"\x89PNG\r\n\x1a\nwire"
+
+    class FakeClient:
+        async def screenshot(self, full_page=False):
+            return base64.b64encode(png_bytes).decode("ascii")
+
+    monkeypatch.setattr(mcp_server, "_client", FakeClient())
+    monkeypatch.setattr(mcp_server, "_rules_delivered_in_process", True)
+    target = tmp_path / "wire-shot.png"
+    response = mcp_server.mcp.handle({
+        "jsonrpc": "2.0",
+        "id": 25,
+        "method": "tools/call",
+        "params": {"name": "browser_screenshot", "arguments": {"path": str(target)}},
+    })
+
+    blocks = response["result"]["content"]
+    assert response["result"]["isError"] is False
+    assert [block["type"] for block in blocks] == ["text", "image"]
+    assert "Screenshot saved:" in blocks[0]["text"]
+    assert len(blocks[0]["text"]) < 1800
+    assert blocks[1]["mimeType"] == "image/png"
+    assert base64.b64decode(blocks[1]["data"]) == png_bytes
+
+
+def test_lite_empty_snapshot_retries_unblocked_exactly_once(monkeypatch, tmp_path):
+    import asyncio
+    from agents_browser.cdp import CDPClient
+
+    empty = {"title": "T", "url": "https://example.test/", "headings": [], "interactive": [], "textSnippet": ""}
+    filled = dict(empty, interactive=["[@1] Button: \"Go\""])
+
+    class FakeSnapshotClient(CDPClient):
+        def __init__(self, responses):
+            super().__init__(user_data_dir=str(tmp_path / "host" / "browser" / "profiles" / "snapshot"))
+            self._light_mode = True
+            self._lite = True
+            self.responses = list(responses)
+            self.evaluate_count = 0
+            self.reload_count = 0
+            self.apply_count = 0
+
+        async def auto_dismiss_consent(self):
+            return None
+
+        async def evaluate(self, script):
+            self.evaluate_count += 1
+            return self.responses.pop(0)
+
+        async def call(self, method, params=None):
+            if method == "Page.reload":
+                self.reload_count += 1
+            return {}
+
+        async def _apply_blocked_urls(self):
+            self.apply_count += 1
+
+    client = FakeSnapshotClient([empty, filled])
+    out = asyncio.run(client.snapshot())
+    assert "[@1] Button" in out
+    assert client.evaluate_count == 2
+    assert client.reload_count == 1
+    assert client._lite is False
+
+    client_empty = FakeSnapshotClient([empty, dict(empty)])
+    asyncio.run(client_empty.snapshot())
+    assert client_empty.evaluate_count == 2
+    assert client_empty.reload_count == 1
+    assert client_empty._lite is True
+
+
+def test_lite_fetch_intercepts_extensionless_media_by_resource_type(tmp_path):
+    import asyncio
+    from agents_browser.cdp import CDPClient
+
+    class FakeCallClient(CDPClient):
+        def __init__(self):
+            super().__init__(user_data_dir=str(tmp_path / "host" / "browser" / "profiles" / "fetch"))
+            self.calls = []
+
+        async def call(self, method, params=None):
+            self.calls.append((method, params or {}))
+            return {}
+
+    async def run():
+        client = FakeCallClient()
+        client._lite = True
+        await client._apply_blocked_urls()
+
+        enable = next(params for method, params in client.calls if method == "Fetch.enable")
+        resource_types = {p.get("resourceType") for p in enable["patterns"]}
+        assert resource_types == {"Image", "Font", "Media"}
+
+        client._dispatch_event("Fetch.requestPaused", {"requestId": "media-1"})
+        await asyncio.sleep(0)
+        assert ("Fetch.failRequest", {"requestId": "media-1", "errorReason": "BlockedByClient"}) in client.calls
+
+        client._lite = False
+        await client._apply_blocked_urls()
+        assert any(method == "Fetch.disable" for method, _params in client.calls)
+
+    asyncio.run(run())
+
+
+def test_mcp_browser_screenshot_omits_native_image_above_5mib(monkeypatch, tmp_path):
+    import asyncio
+    import base64
+    from agents_browser import mcp_server
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + (b"x" * (5 * 1024 * 1024))
+
+    class FakeClient:
+        async def screenshot(self, full_page=False):
+            return base64.b64encode(png_bytes).decode("ascii")
+
+    monkeypatch.setattr(mcp_server, "_client", FakeClient())
+    target = tmp_path / "large-shot.png"
+    result = asyncio.run(mcp_server.browser_screenshot(path=str(target)))
+    assert isinstance(result, str)
+    assert result.startswith(f"Screenshot saved: {target}")
+    assert "artifact:" in result
+
+
+def test_artifact_sha256_omitted_above_25mib(tmp_path):
+    from agents_browser.artifacts import artifact_metadata
+
+    path = tmp_path / "large.bin"
+    with path.open("wb") as fh:
+        fh.seek(26 * 1024 * 1024)
+        fh.write(b"x")
+    meta = artifact_metadata(path)
+    assert meta["size"] > 25 * 1024 * 1024
+    assert meta["sha256"] == ""

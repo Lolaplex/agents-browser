@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Wave 25 CLI artifact envelopes: `screenshot`, `download`, `extract-pdf`, and `record` now end stdout with one `__AGENTS_ARTIFACT__ {...}` JSON line containing `path`, `name`, `mime`, `kind`, `size`, and `sha256` (hash omitted as an empty string above 25 MiB).
+- `browser_screenshot` MCP responses include compact saved-artifact metadata plus a native MCP image content block when PNG bytes are <=5 MiB, instead of exposing giant base64 text. The same mixed text+image return works on the stdlib `mcpserve` shim and the FastMCP SDK path.
+- Lite mode now intercepts extensionless image/font/media URLs by CDP `Fetch` resource type (`Image`, `Font`, `Media`) in addition to extension-based `Network.setBlockedURLs` patterns.
 - `web_extract`/read fallbacks pretty-print raw JSON endpoints (application/json bodies used to return "(no readable text)").
 - `browser_fill_form` accepts a `fields` dict alongside the `fields_json` string form.
 - `browser_record` output notes "(mostly static page)" when screencast yields <5 unique frames (damage-based capture reads as near-empty otherwise).
@@ -17,19 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--help-json` emits `cordis_expose: true` so agents-harness auto-mounts this package's commands as Cordis tools when no checked-in manifest exists (#32/#34).
 - `--help-json` emits top-level `agent_instructions` with the same browser usage contract as native MCP initialize instructions, so Cordis/CLI agents receive search-first/task-shaped guidance before the first browser call.
 - `web_search` + `web_extract` MCP tools: dependency-free stdlib HTTP path for hosts with no Chrome/CDP at all (bare VPS, containers). Search runs `auto` (searxng via `AGENTS_SEARXNG_URL`, then duckduckgo, then bing HTML) or a named engine; extract strips script/nav chrome to readable markdown-ish text + links via the `webtext` module (no JS rendering). `browser_search` and `browser_read_url`/`browser_scrape` fall back to the same path when no Chromium session is available.
-
-### Changed
-- Console/network log buffers clear on navigation and tab switch so `browser_audit`/`browser_get_logs` stop mixing entries from other tabs sharing the debug profile.
-- Sync tests point at the workspace root (`<host>/workspaces/default`) now that `AGENTS_HOME` is removed; canonical rules/AGENTS.md land under the selected workspace.
-
-### Changed
-- `.mailmap` maps legacy `Klix`/`Felix Kempf` author names to `Klix927` (no history rewrite; display only).
-
-### Added
 - Workspace resolver: browser profile lives on the host (`<host>/browser`, env `AGENTS_BROWSER_PROFILE`; `AGENTS_BROWSER_SESSION` kept as a deprecated one-release alias). Artifacts (screenshots, downloads, recordings) are workspace-scoped under `<ws>/browser/`. Sync writes rules/skills/AGENTS.md into the workspace root and `mcp.json` on the host. Update-check cache under `<host>/cache/updates/`.
 - **Standalone CLI with full MCP parity.** Every `browser_*` tool now has a shell verb: `open`, `snapshot` (`-i` interactive-only, `-d` diff), `click`, `type`, `fill`, `select`, `scroll`, `back`, `reload`, `wait`, `find`, `tabs`, `switch-tab`, `read`, `scrape`, `screenshot`, `audit`, `inspect`, `headless`, `close`, and `skills`. The background browser keeps the active tab and the `@ref` indices across separate invocations.
 - `--help-json` declares `side_effects` for every CLI verb, so the harness classifies a read as read-only and an action as mutating.
 - `click` checks visibility, disabled state, and `elementFromPoint` hit-testing before it acts, so a covering modal is reported instead of silently swallowed.
+
+### Changed
+- Browser downloads, extracted PDFs, and recordings default to workspace-confined artifact directories under `<ws>/browser/{downloads,recordings}` rather than browser-profile-local folders.
+- Console/network log buffers clear on navigation and tab switch so `browser_audit`/`browser_get_logs` stop mixing entries from other tabs sharing the debug profile.
+- Sync tests point at the workspace root (`<host>/workspaces/default`) now that `AGENTS_HOME` is removed; canonical rules/AGENTS.md land under the selected workspace.
+- `.mailmap` maps legacy `Klix`/`Felix Kempf` author names to `Klix927` (no history rewrite; display only).
+
+### Fixed
+- Lite-mode empty snapshots on HTTP(S) pages perform at most one unblocked reload+retry. If interactive elements appear, the page stays unblocked; if the retry is still empty, lite blocking is restored without looping.
 
 ## [0.46.0] - 2026-10-20
 
