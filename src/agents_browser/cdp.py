@@ -801,8 +801,15 @@ class CDPClient:
             url = "https://" + url
 
         if new_tab:
-            res = await self.call("Target.createTarget", {"url": url})
-            target_id = res.get("targetId")
+            # /json/new over the DevTools HTTP port creates a live page on every
+            # embedder; Target.createTarget ghosts on Vivaldi (dead renderer).
+            self.ensure_browser_running()
+            req = urllib.request.Request(
+                f"http://{self.host}:{self.port}/json/new?{url}", method="PUT"
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                created = json.loads(resp.read().decode("utf-8"))
+            target_id = created.get("id")
             await self.connect(target_id)
             alias = self._tab_aliases().get(target_id, target_id)
             title_res = await self.evaluate("document.title")
