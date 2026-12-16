@@ -85,7 +85,7 @@ Do not force a single rigid workflow for every task. Choose the most direct tool
 | | `browser_system_open(url)` | `agents-browser system-open <url>` | User's desktop OS browser (only on explicit ask) |
 | | `browser_set_headless(True\|False)` | `agents-browser headless on\|off` | Switch background headless mode |
 | | `browser_go_back()`, `browser_reload()` | `agents-browser back`, `reload` | History navigation & hard refresh |
-| | `browser_tabs()`, `browser_switch_tab(id)` | `agents-browser tabs`, `switch-tab <id>` | List and switch active browser tabs |
+| | `browser_tabs()`, `browser_switch_tab('tab-2'\|title\|id)` | `agents-browser tabs`, `switch-tab <tab>` | List and switch active browser tabs |
 | **Research** | `browser_search(query)` | `agents-browser search "<query>"` | Organic web search results in one call |
 | | `browser_read_article()` | `agents-browser read` | Extract reader-mode clean markdown |
 | | `browser_extract_pdf(url_or_ref)` | `agents-browser extract-pdf [target]` | Extract PDF stream/text and save file |

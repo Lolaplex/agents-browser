@@ -115,7 +115,7 @@ agents-browser close
 | `agents-browser scroll [dir\|@ref] [amount]` | Scroll page (`down`, `up`, `top`, `bottom`) or scroll `@ref` into view |
 | `agents-browser back` / `reload [--ignore-cache]` | History navigation and page refresh |
 | `agents-browser wait` / `find "<query>"` | Wait for network/DOM stability or search in-page text |
-| `agents-browser tabs` / `switch-tab <id>` | List open tabs and switch active tab focus |
+| `agents-browser tabs` / `switch-tab <tab>` | List open tabs (`tab-N` aliases) and switch focus by alias, title, or ID |
 | `agents-browser search "<query>"` | Performs a web search and prints top 10 organic markdown results |
 | `agents-browser read` | Extracts active web page in clean Reader Mode |
 | `agents-browser scrape [selector] [--mode table\|links\|text\|html]` | Structured data extraction into Markdown |
@@ -153,8 +153,8 @@ Add `--session <name>` to any command to run isolated parallel browser sessions.
 | | `browser_set_headless` | `headless` | Toggle background headless mode (True = background, False = window). |
 | | `browser_go_back` | *None* | Navigate back in browser history. |
 | | `browser_reload` | `ignore_cache` | Reload active page (optional hard refresh). |
-| | `browser_tabs` | *None* | List active browser tabs with IDs, titles, and URLs. |
-| | `browser_switch_tab` | `tab_id` | Switch active tab focus. |
+| | `browser_tabs` | *None* | List active browser tabs with `tab-N` aliases, titles, and URLs. |
+| | `browser_switch_tab` | `tab_id` | Switch active tab focus by `tab-N` alias, title text, or target ID. |
 | **Research** | `browser_search` | `query`, `engine` | Direct web search returning top organic results with Title, URL, and Snippet. |
 | | `browser_read_article` | *None* | Extracts clean article markdown, stripping ads, navbars, and banners. |
 | | `browser_extract_pdf` | `url_or_ref`, `save_path`, `max_pages` | Extracts PDF streams via Chrome PDF Viewer or Page.printToPDF with text preview. |
