@@ -63,14 +63,17 @@ def test_session_state_persistence():
 def test_tab_aliases_stable_pruned_and_persistent(monkeypatch, tmp_path):
     from agents_browser.cdp import CDPClient
     c = CDPClient(user_data_dir=str(tmp_path))
-    live = [{"type": "page", "id": "AAA"}, {"type": "page", "id": "BBB"}, {"type": "worker", "id": "W1"}]
+    def page(pid):
+        return {"type": "page", "id": pid, "url": f"https://{pid.lower()}.test", "title": pid}
+
+    live = [page("AAA"), page("BBB"), {"type": "worker", "id": "W1"}]
     monkeypatch.setattr(c, "_get_targets", lambda: live)
 
     aliases = c._tab_aliases()
     assert aliases == {"AAA": "tab-1", "BBB": "tab-2"}
 
     # BBB closes, CCC opens: lowest free number is reused, AAA keeps its alias
-    live[:] = [{"type": "page", "id": "AAA"}, {"type": "page", "id": "CCC"}]
+    live[:] = [page("AAA"), page("CCC")]
     aliases = c._tab_aliases()
     assert aliases == {"AAA": "tab-1", "CCC": "tab-2"}
 
@@ -82,9 +85,13 @@ def test_tab_aliases_stable_pruned_and_persistent(monkeypatch, tmp_path):
     # Dead session state never clobbers: no browser -> empty, file untouched
     monkeypatch.setattr(c2, "_get_targets", lambda: (_ for _ in ()).throw(OSError()))
     assert c2._tab_aliases() == {}
-    live.append({"type": "page", "id": "ZZZ"})
+    live.append(page("ZZZ"))
     monkeypatch.setattr(c2, "_get_targets", lambda: live)
     assert c2._tab_aliases()["ZZZ"] == "tab-3"
+
+    # Ghost shells (dead renderer, never navigated) are filtered: no alias, no list entry
+    live.append({"type": "page", "id": "GHOST", "url": "", "title": ""})
+    assert "GHOST" not in c2._tab_aliases()
 
 
 def test_switch_tab_resolves_alias_id_and_title(monkeypatch, tmp_path):

@@ -489,6 +489,13 @@ class CDPClient:
         with urllib.request.urlopen(url, timeout=3.0) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    @staticmethod
+    def _is_live_page_target(t: Dict[str, Any]) -> bool:
+        """Real rendered pages only — ghost shells (dead renderer from a failed
+        createTarget, or a target that never committed a navigation) carry an
+        empty url and title and would hang Page.enable."""
+        return t.get("type") == "page" and bool(t.get("url") or t.get("title"))
+
     def _is_ws_open(self) -> bool:
         if self.ws is None:
             return False
@@ -512,7 +519,7 @@ class CDPClient:
 
         self.ensure_browser_running()
         targets = self._get_targets()
-        page_targets = [t for t in targets if t.get("type") == "page"]
+        page_targets = [t for t in targets if self._is_live_page_target(t)]
 
         selected = None
         if target_id:
@@ -1632,7 +1639,7 @@ class CDPClient:
             targets = self._get_targets()
         except Exception:
             return {}
-        page_ids = [t.get("id") for t in targets if t.get("type") == "page" and t.get("id")]
+        page_ids = [t.get("id") for t in targets if self._is_live_page_target(t) and t.get("id")]
         state = self._load_session_state()
         saved = state.get("tab_aliases") or {}
         aliases = {tid: a for tid, a in saved.items() if tid in page_ids}
@@ -1672,7 +1679,7 @@ class CDPClient:
                 "active": " (CURRENT)" if t.get("id") == saved_id else "",
             }
             for t in targets
-            if t.get("type") == "page"
+            if self._is_live_page_target(t)
         ]
 
     async def switch_tab(self, target_id: str) -> str:
@@ -1680,7 +1687,7 @@ class CDPClient:
         ident = (target_id or "").strip()
         targets: Dict[str, Dict[str, Any]] = {}
         try:
-            targets = {t.get("id"): t for t in self._get_targets() if t.get("type") == "page"}
+            targets = {t.get("id"): t for t in self._get_targets() if self._is_live_page_target(t)}
         except Exception:
             pass
         aliases = self._tab_aliases()

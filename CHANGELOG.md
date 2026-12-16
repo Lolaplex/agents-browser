@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `browser_open --new-tab` now uses `PUT /json/new?url` on the DevTools HTTP port instead of `Target.createTarget`, which produced ghost tabs (dead renderer, hanging `Page.enable`) on Vivaldi and other non-stock embedders.
+- Dead page targets (empty url + title — ghost shells from failed target creation or user-closed residue) are filtered from `browser_tabs`, alias assignment, and connect-target selection instead of listing as blank `tab-N` entries that hang on attach.
 - `test_sync_host_rules_and_always_on` pins `AGENTS_WORKSPACE=default` — without an explicit id the workspace resolver mints a `ws_<hex>` entry workspace, so the asserted `workspaces/default/rules` path never materialized.
 - Lite-mode empty snapshots on HTTP(S) pages perform at most one unblocked reload+retry. If interactive elements appear, the page stays unblocked; if the retry is still empty, lite blocking is restored without looping.
 
