@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> None:
                     print("No open browser tabs.")
                 else:
                     for t in tabs:
-                        print(f"[{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — focus: {t['focus']}")
+                        print(f"[{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — [{t['focus_label']}]({t['focus']})")
             elif cmd == "switch-tab":
                 print(await c.switch_tab(args.tab_id))
             elif cmd == "search":
