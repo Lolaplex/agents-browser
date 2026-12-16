@@ -1669,6 +1669,16 @@ class CDPClient:
         targets = self._get_targets()
         aliases = self._tab_aliases()
         saved_id = self._current_target_id or self._load_session_state().get("target_id")
+
+        def _focus_label(t: Dict[str, Any]) -> str:
+            name = (t.get("title") or "").replace('"', "'").replace("[", "(").replace("]", ")").strip()
+            if len(name) > 40:
+                name = name[:40].rstrip() + "…"
+            alias = aliases.get(t.get("id", ""), "")
+            if name:
+                return f'Open "{name}"' + (f" ({alias})" if alias else "")
+            return f"Open {alias or 'tab'}"
+
         return [
             {
                 "id": t.get("id", ""),
@@ -1676,6 +1686,7 @@ class CDPClient:
                 "title": t.get("title", ""),
                 "url": t.get("url", ""),
                 "focus": f"http://{self.host}:{self.port}/json/activate/{t.get('id', '')}",
+                "focus_label": _focus_label(t),
                 "active": " (CURRENT)" if t.get("id") == saved_id else "",
             }
             for t in targets

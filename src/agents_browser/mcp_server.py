@@ -304,7 +304,7 @@ async def browser_tabs() -> str:
             return "No open browser tabs."
         lines = ["Active Tabs:"]
         for t in tabs:
-            lines.append(f"- [{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — focus: {t['focus']}")
+            lines.append(f"- [{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — [{t['focus_label']}]({t['focus']})")
         return "\n".join(lines)
     except Exception as e:
         return f"Error listing tabs: {e}"
