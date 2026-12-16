@@ -304,7 +304,7 @@ async def browser_tabs() -> str:
             return "No open browser tabs."
         lines = ["Active Tabs:"]
         for t in tabs:
-            lines.append(f"- [{t['id']}] {t['title']} ({t['url']}){t['active']}")
+            lines.append(f"- [{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — focus: {t['focus']}")
         return "\n".join(lines)
     except Exception as e:
         return f"Error listing tabs: {e}"
@@ -398,7 +398,7 @@ async def browser_find(query: str, forward: bool = True, match_case: bool = Fals
 
 @mcp.tool()
 async def browser_switch_tab(tab_id: str) -> str:
-    """Switch active focus to a specific tab ID from browser_tabs."""
+    """Switch active focus to a specific tab — accepts a 'tab-N' alias, title text, or target ID from browser_tabs."""
     try:
         client = get_client()
         return await client.switch_tab(tab_id)

@@ -229,17 +229,17 @@ def help_json() -> dict[str, Any]:
             },
             "tabs": {
                 "usage": "agents-browser tabs",
-                "description": "List open browser tabs with IDs, titles, and URLs",
+                "description": "List open browser tabs with aliases, titles, and URLs",
                 "side_effects": "read-only",
             },
             "switch-tab": {
-                "usage": "agents-browser switch-tab TAB_ID",
-                "description": "Switch active focus to tab ID",
+                "usage": "agents-browser switch-tab TAB",
+                "description": "Switch active focus to a tab by 'tab-N' alias, title text, or ID",
                 "side_effects": "mutating",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "tab_id": {"type": "string", "description": "Target tab ID"},
+                        "tab_id": {"type": "string", "description": "Tab alias ('tab-2'), title text, or target ID"},
                     },
                     "required": ["tab_id"],
                 },

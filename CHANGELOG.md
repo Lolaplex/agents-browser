@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Tabs get stable `tab-N` aliases persisted in session state (lowest free N per live target; aliases die with their tab, so numbering reflects open tabs rather than a lifetime counter). `browser_tabs`/`agents-browser tabs` list alias + title + URL plus a `focus:` link (`http://<debug-host:port>/json/activate/<targetId>`) that brings the tab to front when the controlled browser runs visible.
+- `browser_switch_tab`/`switch-tab` resolves a `tab-N` alias, a title/URL substring (ambiguity reported with the matching aliases), or a raw target ID. `browser_open --new-tab` and same-tab navigations report the alias in their output.
 - Wave 25 CLI artifact envelopes: `screenshot`, `download`, `extract-pdf`, and `record` now end stdout with one `__AGENTS_ARTIFACT__ {...}` JSON line containing `path`, `name`, `mime`, `kind`, `size`, and `sha256` (hash omitted as an empty string above 25 MiB).
 - `browser_screenshot` MCP responses include compact saved-artifact metadata plus a native MCP image content block when PNG bytes are <=5 MiB, instead of exposing giant base64 text. The same mixed text+image return works on the stdlib `mcpserve` shim and the FastMCP SDK path.
 - Lite mode now intercepts extensionless image/font/media URLs by CDP `Fetch` resource type (`Image`, `Font`, `Media`) in addition to extension-based `Network.setBlockedURLs` patterns.
@@ -32,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.mailmap` maps legacy `Klix`/`Felix Kempf` author names to `Klix927` (no history rewrite; display only).
 
 ### Fixed
+- `test_sync_host_rules_and_always_on` pins `AGENTS_WORKSPACE=default` — without an explicit id the workspace resolver mints a `ws_<hex>` entry workspace, so the asserted `workspaces/default/rules` path never materialized.
 - Lite-mode empty snapshots on HTTP(S) pages perform at most one unblocked reload+retry. If interactive elements appear, the page stays unblocked; if the retry is still empty, lite blocking is restored without looping.
 
 ## [0.46.0] - 2026-10-20

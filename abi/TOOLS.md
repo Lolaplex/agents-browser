@@ -20,8 +20,8 @@
 | `browser_fill_form` | `(fields_json: str, submit_selector: str = "") -> str` | `agents-browser fill '<json>' [--submit <ref>]` | Batch form filling and submission |
 | `browser_screenshot` | `(full_page: bool = False, path: str = "") -> str` | `agents-browser screenshot [path] [--full-page]` | Saves PNG under `~/.agents/browser/screenshots/` (or `path`) and returns path text |
 | `browser_evaluate` | `(script: str) -> str` | `agents-browser eval <script>` | Executes JavaScript expression |
-| `browser_tabs` | `() -> str` | `agents-browser tabs` | Lists active browser tabs |
-| `browser_switch_tab` | `(tab_id: str) -> str` | `agents-browser switch-tab <tab_id>` | Switches active focus to another tab |
+| `browser_tabs` | `() -> str` | `agents-browser tabs` | Lists active browser tabs with `tab-N` aliases, titles, and URLs |
+| `browser_switch_tab` | `(tab_id: str) -> str` | `agents-browser switch-tab <tab>` | Switches active focus to a tab by `tab-N` alias, title text, or target ID |
 | `browser_download` | `(ref_or_url: str = "", dest_path: str = "") -> str` | `agents-browser download <target> [--dest <path>]` | Intercepts & monitors CDP downloads via element click or URL, returning exact local path |
 | `browser_fetch` | `(url: str, method: str = "GET", headers: Optional[str \| dict] = None, json_data: Optional[Any] = None, body: Optional[str] = None) -> str` | `agents-browser fetch <url> [--method <m>] [--data <d>]` | Fast HTTP/REST request bypassing DOM, using browser session cookies |
 | `browser_extract_pdf` | `(url_or_ref: str = "", save_path: str = "", max_pages: int = 20) -> str` | `agents-browser extract-pdf [target] [--out <path>]` | Extracts PDF streams via Chrome PDF Viewer or Page.printToPDF with text preview and page count |

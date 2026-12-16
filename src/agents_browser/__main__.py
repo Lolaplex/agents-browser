@@ -172,8 +172,8 @@ def main(argv: list[str] | None = None) -> None:
     subparsers.add_parser("tabs", help="List open browser tabs with IDs, titles, and URLs")
 
     # switch-tab
-    stab_parser = subparsers.add_parser("switch-tab", help="Switch active focus to tab ID")
-    stab_parser.add_argument("tab_id", help="Target tab ID from 'agents-browser tabs'")
+    stab_parser = subparsers.add_parser("switch-tab", help="Switch active focus to a tab")
+    stab_parser.add_argument("tab_id", help="Tab alias ('tab-2'), title text, or target ID from 'agents-browser tabs'")
 
     # search
     search_parser = subparsers.add_parser("search", help="Perform a web search and print structured results")
@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> None:
                     print("No open browser tabs.")
                 else:
                     for t in tabs:
-                        print(f"[{t['id']}] {t['title']} ({t['url']}){t['active']}")
+                        print(f"[{t['alias'] or t['id']}] {t['title']} ({t['url']}){t['active']} — focus: {t['focus']}")
             elif cmd == "switch-tab":
                 print(await c.switch_tab(args.tab_id))
             elif cmd == "search":

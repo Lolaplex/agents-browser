@@ -60,6 +60,69 @@ def test_session_state_persistence():
         assert loaded["last_interactive"] == ["[@1] Button: OK"]
 
 
+def test_tab_aliases_stable_pruned_and_persistent(monkeypatch, tmp_path):
+    from agents_browser.cdp import CDPClient
+    c = CDPClient(user_data_dir=str(tmp_path))
+    live = [{"type": "page", "id": "AAA"}, {"type": "page", "id": "BBB"}, {"type": "worker", "id": "W1"}]
+    monkeypatch.setattr(c, "_get_targets", lambda: live)
+
+    aliases = c._tab_aliases()
+    assert aliases == {"AAA": "tab-1", "BBB": "tab-2"}
+
+    # BBB closes, CCC opens: lowest free number is reused, AAA keeps its alias
+    live[:] = [{"type": "page", "id": "AAA"}, {"type": "page", "id": "CCC"}]
+    aliases = c._tab_aliases()
+    assert aliases == {"AAA": "tab-1", "CCC": "tab-2"}
+
+    # A new client on the same profile sees the persisted aliases
+    c2 = CDPClient(user_data_dir=str(tmp_path))
+    monkeypatch.setattr(c2, "_get_targets", lambda: live)
+    assert c2._tab_aliases() == aliases
+
+    # Dead session state never clobbers: no browser -> empty, file untouched
+    monkeypatch.setattr(c2, "_get_targets", lambda: (_ for _ in ()).throw(OSError()))
+    assert c2._tab_aliases() == {}
+    live.append({"type": "page", "id": "ZZZ"})
+    monkeypatch.setattr(c2, "_get_targets", lambda: live)
+    assert c2._tab_aliases()["ZZZ"] == "tab-3"
+
+
+def test_switch_tab_resolves_alias_id_and_title(monkeypatch, tmp_path):
+    import asyncio
+    from agents_browser.cdp import CDPClient
+    c = CDPClient(user_data_dir=str(tmp_path))
+    c._get_targets = lambda: [
+        {"type": "page", "id": "AAA", "title": "Example Domain", "url": "https://a.test"},
+        {"type": "page", "id": "BBB", "title": "Other Page", "url": "https://b.test"},
+    ]
+
+    async def fake_connect(target_id=None, light=False):
+        c._current_target_id = target_id
+
+    async def fake_call(method, params=None, timeout=15.0):
+        return {}
+
+    monkeypatch.setattr(c, "connect", fake_connect)
+    monkeypatch.setattr(c, "call", fake_call)
+
+    out = asyncio.run(c.switch_tab("tab-2"))
+    assert c._current_target_id == "BBB"
+    assert "tab-2" in out and "Other Page" in out
+
+    out = asyncio.run(c.switch_tab("example domain"))
+    assert c._current_target_id == "AAA"
+    assert "tab-1" in out
+
+    out = asyncio.run(c.switch_tab("AAA"))
+    assert c._current_target_id == "AAA"
+
+    out = asyncio.run(c.switch_tab(".test"))
+    assert "Ambiguous" in out
+
+    out = asyncio.run(c.switch_tab("does-not-exist"))
+    assert "no tab matching" in out.lower() and "tab-1" in out
+
+
 def test_help_json_cli_parity():
     from agents_browser.help_json import help_json
     spec = help_json()
@@ -187,6 +250,9 @@ def test_sync_host_rules_and_always_on(monkeypatch):
     with tempfile.TemporaryDirectory() as tmpdir:
         fake_home = Path(tmpdir)
         monkeypatch.setenv("AGENTS_HOST_DIR", str(fake_home / ".agents"))
+        # Without an explicit id the resolver mints a ws_<hex> entry workspace;
+        # pin "default" so the canonical rules path below is deterministic.
+        monkeypatch.setenv("AGENTS_WORKSPACE", "default")
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         rules = sync_mod.sync_host_rules()
         assert any("agents-browser.mdc" in r for r in rules)

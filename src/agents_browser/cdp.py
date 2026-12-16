@@ -804,7 +804,10 @@ class CDPClient:
             res = await self.call("Target.createTarget", {"url": url})
             target_id = res.get("targetId")
             await self.connect(target_id)
-            return f"Opened {url} in new tab (Target: {target_id})"
+            alias = self._tab_aliases().get(target_id, target_id)
+            title_res = await self.evaluate("document.title")
+            name = f" '{title_res}'" if title_res else ""
+            return f"Opened {url} in {alias}{name} (Target: {target_id})"
 
         if not self._is_ws_open():
             await self.connect()
@@ -821,7 +824,9 @@ class CDPClient:
 
         await self.auto_dismiss_consent()
         title_res = await self.evaluate("document.title")
-        return f"Navigated to {url} (Title: '{title_res}')"
+        alias = self._tab_aliases().get(self._current_target_id, "")
+        where = f" [{alias}]" if alias else ""
+        return f"Navigated to {url}{where} (Title: '{title_res}')"
 
     async def auto_dismiss_consent(self) -> Optional[str]:
         """Automatically detect and dismiss common cookie consent, GDPR overlays and backdrops."""
@@ -1610,15 +1615,53 @@ class CDPClient:
         res = await self.call("Page.captureScreenshot", params)
         return res.get("data", "")
 
+    def _tab_aliases(self) -> Dict[str, str]:
+        """Stable ``tab-N`` handle per live page target, kept in session state.
+
+        New targets get the lowest free N; aliases die with their target, so
+        numbers reflect live tabs instead of a lifetime counter.
+        """
+        try:
+            targets = self._get_targets()
+        except Exception:
+            return {}
+        page_ids = [t.get("id") for t in targets if t.get("type") == "page" and t.get("id")]
+        state = self._load_session_state()
+        saved = state.get("tab_aliases") or {}
+        aliases = {tid: a for tid, a in saved.items() if tid in page_ids}
+        used = set()
+        for a in aliases.values():
+            if a.startswith("tab-"):
+                try:
+                    used.add(int(a[4:]))
+                except ValueError:
+                    pass
+        changed = len(aliases) != len(saved)
+        n = 1
+        for tid in page_ids:
+            if tid in aliases:
+                continue
+            while n in used:
+                n += 1
+            aliases[tid] = f"tab-{n}"
+            used.add(n)
+            changed = True
+        if changed:
+            self._save_session_state(tab_aliases=aliases)
+        return aliases
+
     async def list_tabs(self) -> List[Dict[str, str]]:
         """List active browser tabs."""
         targets = self._get_targets()
+        aliases = self._tab_aliases()
         saved_id = self._current_target_id or self._load_session_state().get("target_id")
         return [
             {
                 "id": t.get("id", ""),
+                "alias": aliases.get(t.get("id", ""), ""),
                 "title": t.get("title", ""),
                 "url": t.get("url", ""),
+                "focus": f"http://{self.host}:{self.port}/json/activate/{t.get('id', '')}",
                 "active": " (CURRENT)" if t.get("id") == saved_id else "",
             }
             for t in targets
@@ -1626,13 +1669,41 @@ class CDPClient:
         ]
 
     async def switch_tab(self, target_id: str) -> str:
-        """Switch active CDP focus to another tab ID."""
-        await self.connect(target_id)
-        await self.call("Target.activateTarget", {"targetId": target_id})
+        """Switch active CDP focus to a tab by 'tab-N' alias, title text, or target ID."""
+        ident = (target_id or "").strip()
+        targets: Dict[str, Dict[str, Any]] = {}
+        try:
+            targets = {t.get("id"): t for t in self._get_targets() if t.get("type") == "page"}
+        except Exception:
+            pass
+        aliases = self._tab_aliases()
+
+        resolved = next((tid for tid, a in aliases.items() if a.lower() == ident.lower()), None)
+        if resolved is None and ident in targets:
+            resolved = ident
+        if resolved is None and ident:
+            low = ident.lower()
+            matches = [
+                tid for tid, t in targets.items()
+                if low in f"{t.get('title', '')} {t.get('url', '')}".lower()
+            ]
+            if len(matches) > 1:
+                names = ", ".join(aliases.get(m, m) for m in matches[:5])
+                return f"Ambiguous tab '{ident}' — matches: {names}. Use the tab-N alias."
+            if matches:
+                resolved = matches[0]
+        if resolved is None:
+            known = ", ".join(sorted(aliases.values())) or "none"
+            return f"Error: no tab matching '{ident}'. Open tabs: {known}."
+
+        await self.connect(resolved)
+        await self.call("Target.activateTarget", {"targetId": resolved})
         self.console_logs.clear()
         self.network_logs.clear()
-        self._save_session_state(target_id=target_id)
-        return f"Switched to tab: {target_id}"
+        self._save_session_state(target_id=resolved)
+        t = targets.get(resolved, {})
+        alias = aliases.get(resolved, resolved)
+        return f"Switched to {alias}: '{t.get('title', '')}' ({t.get('url', '')})"
 
     # --- High-Level Built-in Actions ---
 
