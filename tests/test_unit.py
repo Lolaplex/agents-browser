@@ -123,6 +123,48 @@ def test_switch_tab_resolves_alias_id_and_title(monkeypatch, tmp_path):
     assert "no tab matching" in out.lower() and "tab-1" in out
 
 
+def test_open_new_tab_uses_devtools_http_endpoint(monkeypatch, tmp_path):
+    """new_tab must go through PUT /json/new — Target.createTarget ghosts on Vivaldi."""
+    import asyncio
+    import io
+    import urllib.request
+    from agents_browser.cdp import CDPClient
+
+    c = CDPClient(user_data_dir=str(tmp_path))
+    monkeypatch.setattr(c, "ensure_browser_running", lambda: None)
+
+    calls = {}
+
+    class FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        calls["url"] = req.full_url if hasattr(req, "full_url") else req
+        calls["method"] = getattr(req, "method", "GET")
+        return FakeResp(json.dumps({"id": "T1"}).encode())
+
+    async def fake_connect(target_id=None, light=False):
+        c._current_target_id = target_id
+
+    async def fake_eval(script):
+        return "Some Title"
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(c, "connect", fake_connect)
+    monkeypatch.setattr(c, "evaluate", fake_eval)
+    monkeypatch.setattr(c, "_tab_aliases", lambda: {"T1": "tab-1"})
+
+    out = asyncio.run(c.open("https://example.com", new_tab=True))
+    assert calls["url"].startswith("http://127.0.0.1:9222/json/new?https://example.com")
+    assert calls["method"] == "PUT"
+    assert c._current_target_id == "T1"
+    assert "tab-1" in out and "Some Title" in out
+
+
 def test_help_json_cli_parity():
     from agents_browser.help_json import help_json
     spec = help_json()
