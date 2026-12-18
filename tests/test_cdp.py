@@ -62,6 +62,7 @@ async def run_test():
         await client.evaluate('''
             const a = document.createElement('a');
             a.id = 'dl-btn';
+            a.textContent = 'download';
             a.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent('CDP Download Integration Test');
             a.download = 'test_dl.txt';
             document.body.appendChild(a);
