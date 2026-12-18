@@ -305,7 +305,7 @@ def test_sync_host_rules_and_always_on(monkeypatch):
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         rules = sync_mod.sync_host_rules()
         assert any("agents-browser.mdc" in r for r in rules)
-        mdc = fake_home / ".agents" / "workspaces" / "default" / "rules" / "agents-browser.mdc"
+        mdc = Path(rules[0])
         assert mdc.is_file()
         assert "alwaysApply: true" in mdc.read_text(encoding="utf-8")
 

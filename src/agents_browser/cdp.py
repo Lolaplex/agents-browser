@@ -1343,7 +1343,7 @@ class CDPClient:
     async def type_text(self, target: str, text: str, clear: bool = False, press_enter: bool = False) -> str:
         """Focus input/textarea and type text into it."""
         js_code = f"""
-        (() => {{
+        (async () => {{
             const t = {json.dumps(target.strip())};
             const textToType = {json.dumps(text)};
             const shouldClear = {json.dumps(clear)};
@@ -1373,33 +1373,77 @@ class CDPClient:
             setTimeout(() => el.classList.remove('agents-target'), 800);
             el.focus();
 
-            const proto = (el instanceof HTMLTextAreaElement) ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+            const isVisible = (node) => {{
+                if (!node || !node.isConnected) return false;
+                for (let cur = node; cur && cur.nodeType === 1; cur = cur.parentElement) {{
+                    const style = window.getComputedStyle(cur);
+                    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0') {{
+                        return false;
+                    }}
+                }}
+                const rect = node.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            }};
+            const isEditable = (node) => {{
+                if (!node) return false;
+                if (node instanceof HTMLTextAreaElement) {{
+                    return !node.disabled && !node.readOnly;
+                }}
+                if (node instanceof HTMLInputElement) {{
+                    const type = (node.type || 'text').toLowerCase();
+                    const nonTextTypes = ['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'];
+                    return !node.disabled && !node.readOnly && !nonTextTypes.includes(type);
+                }}
+                return !!node.isContentEditable;
+            }};
+            const redirectedActiveElement = () => {{
+                const active = document.activeElement;
+                if (active && active !== el && isEditable(active) && isVisible(active)) {{
+                    return active;
+                }}
+                return null;
+            }};
 
-            const newVal = shouldClear ? textToType : ((el.value || '') + textToType);
-            if (setter) {{
-                setter.call(el, newVal);
-            }} else {{
-                el.value = newVal;
+            let inputEl = redirectedActiveElement();
+            if (!inputEl) {{
+                await new Promise(resolve => setTimeout(resolve, 50));
+                inputEl = redirectedActiveElement();
+            }}
+            if (!inputEl) {{
+                inputEl = el;
             }}
 
-            el.dispatchEvent(new Event('input', {{bubbles: true}}));
-            el.dispatchEvent(new Event('change', {{bubbles: true}}));
+            if (inputEl.isContentEditable && !(inputEl instanceof HTMLInputElement) && !(inputEl instanceof HTMLTextAreaElement)) {{
+                inputEl.textContent = shouldClear ? textToType : ((inputEl.textContent || '') + textToType);
+            }} else {{
+                const proto = (inputEl instanceof HTMLTextAreaElement) ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+
+                const newVal = shouldClear ? textToType : ((inputEl.value || '') + textToType);
+                if (setter) {{
+                    setter.call(inputEl, newVal);
+                }} else {{
+                    inputEl.value = newVal;
+                }}
+            }}
+
+            inputEl.dispatchEvent(new Event('input', {{bubbles: true}}));
+            inputEl.dispatchEvent(new Event('change', {{bubbles: true}}));
 
             if (shouldEnter) {{
-                el.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
-                el.dispatchEvent(new KeyboardEvent('keypress', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
-                el.dispatchEvent(new KeyboardEvent('keyup', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
-                if (el.form) {{
-                    if (el.form.requestSubmit) {{
-                        el.form.requestSubmit();
+                inputEl.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
+                inputEl.dispatchEvent(new KeyboardEvent('keypress', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
+                inputEl.dispatchEvent(new KeyboardEvent('keyup', {{key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}}));
+                if (inputEl.form) {{
+                    if (inputEl.form.requestSubmit) {{
+                        inputEl.form.requestSubmit();
                     }} else {{
-                        el.form.submit();
+                        inputEl.form.submit();
                     }}
                 }}
             }}
 
-            return `Typed '${{textToType}}' into <${{el.tagName.toLowerCase()}}> ('${{t}}')`;
+            return `Typed '${{textToType}}' into <${{inputEl.tagName.toLowerCase()}}> ('${{t}}')`;
         }})()
         """
         res = await self.evaluate(js_code)
