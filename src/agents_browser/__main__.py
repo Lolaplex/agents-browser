@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # snapshot
     snap_parser = subparsers.add_parser("snapshot", help="Capture page text outline with @ref interactive element indices")
-    snap_parser.add_argument("-i", "--interactive", "--interactive-only", dest="interactive_only", action="store_true", help="Return only interactive @ref elements (saves ~70% tokens)")
+    snap_parser.add_argument("-i", "--interactive", "--interactive-only", dest="interactive_only", action="store_true", help="Return only interactive @ref elements (saves ~70%% tokens)")
     snap_parser.add_argument("-d", "--diff", action="store_true", help="Show only interactive elements added/changed/removed since last snapshot")
 
     # click

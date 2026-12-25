@@ -339,8 +339,10 @@ class CDPClient:
             # Headless background mode by default unless AGENTS_BROWSER_HEADLESS=0/false
             env_val = os.environ.get("AGENTS_BROWSER_HEADLESS", "1").strip().lower()
             self.headless = env_val not in ("0", "false", "no")
+            self._explicit_headless = False
         else:
             self.headless = headless
+            self._explicit_headless = True
         self.proc: Optional[subprocess.Popen] = None
         self.ws: Optional[websockets.WebSocketClientProtocol] = None
         self._msg_id = 0
@@ -414,7 +416,7 @@ class CDPClient:
         info = self._get_server_info()
         if not info:
             return False
-        if self.headless is not None:
+        if self.headless is not None and getattr(self, "_explicit_headless", True):
             ua = info.get("User-Agent", "")
             is_headless = "HeadlessChrome" in ua
             if is_headless != self.headless:
@@ -471,15 +473,19 @@ class CDPClient:
         if _in_container():
             cmd.append("--disable-dev-shm-usage")
 
-        self.proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        popen_kwargs: Dict[str, Any] = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        self.proc = subprocess.Popen(cmd, **popen_kwargs)
 
-        for _ in range(50):
+        for _ in range(150):
             if self._is_server_ready():
                 return
+            if self.proc.poll() is not None:
+                break
             time.sleep(0.1)
 
         raise RuntimeError(f"Failed to start browser on port {self.port}")
