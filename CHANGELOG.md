@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `click` checks visibility, disabled state, and `elementFromPoint` hit-testing before it acts, so a covering modal is reported instead of silently swallowed.
 
 ### Changed
+- `merge_agent_mcp` now registers the MCP server through the shared `agents_workspace.apps` module instead of a local copy of the config-merging code; Zed tool permissions are no longer touched.
 - Browser downloads, extracted PDFs, and recordings default to workspace-confined artifact directories under `<ws>/browser/{downloads,recordings}` rather than browser-profile-local folders.
 - Console/network log buffers clear on navigation and tab switch so `browser_audit`/`browser_get_logs` stop mixing entries from other tabs sharing the debug profile.
 - Sync tests point at the workspace root (`<host>/workspaces/default`) now that `AGENTS_HOME` is removed; canonical rules/AGENTS.md land under the selected workspace.
