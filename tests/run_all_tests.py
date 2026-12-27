@@ -10,8 +10,6 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT))
 
 from tests.test_unit import (
-    test_merge_mcp_server_into_file,
-    test_merge_zed_settings,
     test_find_browser_executable,
     test_cdp_client_default_headless,
     test_cdp_session_isolation,
@@ -27,12 +25,6 @@ from tests.test_unit import (
 
 
 class TestAgentsBrowser(unittest.TestCase):
-    def test_sync_mcp(self):
-        test_merge_mcp_server_into_file()
-
-    def test_sync_zed(self):
-        test_merge_zed_settings()
-
     def test_browser_executable_discovery(self):
         test_find_browser_executable()
 

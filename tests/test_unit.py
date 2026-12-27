@@ -2,26 +2,18 @@ import os
 import tempfile
 import json
 from pathlib import Path
-from agents_browser.sync import _merge_mcp_server_into_file, _merge_zed_settings
+import pytest
 
 
-def test_merge_mcp_server_into_file():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        config_file = Path(tmpdir) / "mcp.json"
-        res = _merge_mcp_server_into_file(config_file)
-        assert res.startswith("OK")
-        assert config_file.exists()
-        data = json.loads(config_file.read_text(encoding="utf-8"))
-        assert "agents-browser" in data["mcpServers"]
-
-
-def test_merge_zed_settings():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        settings_file = Path(tmpdir) / "settings.json"
-        res = _merge_zed_settings(settings_file)
-        assert "Zed context_servers" in res
-        data = json.loads(settings_file.read_text(encoding="utf-8"))
-        assert "agents-browser" in data["context_servers"]
+def test_merge_agent_mcp_registers_in_installed_apps(monkeypatch, tmp_path):
+    pytest.importorskip("agents_workspace.apps")
+    (tmp_path / ".cursor").mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    from agents_browser.sync import merge_agent_mcp
+    results = merge_agent_mcp()
+    assert any(r.startswith("OK") for r in results), results
+    data = json.loads((tmp_path / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    assert "agents-browser" in data["mcpServers"]
 
 
 def test_find_browser_executable():
